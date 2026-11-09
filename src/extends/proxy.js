@@ -79,6 +79,22 @@ function cleanHeadersForHttp1(headers) {
 }
 
 /**
+ * stripPrefix：转发路径取路由给出的 * 部分，并保留原请求的查询串。
+ * 路由匹配前会剥掉末尾的 /，starPath 因此不带它，按 c.path 补回。
+ * @param {object} c 请求上下文
+ * @param {string} url 原始请求路径（含查询串）
+ */
+function stripPrefixPath(c, url) {
+  const star = (c.param && c.param.starPath) || ''
+  let p = '/' + star
+
+  if (star.length > 0 && c.path[c.path.length - 1] === '/') p += '/'
+
+  const qi = url.indexOf('?')
+  return qi < 0 ? p : p + url.substring(qi)
+}
+
+/**
  * {
  *    host : {}
  * }
@@ -560,9 +576,19 @@ class Proxy {
                             ? tmp.aliveCheckMethod : 'GET',
           intervalCount: 0,
           rewrite: (tmp.rewrite && typeof tmp.rewrite === 'function') ? tmp.rewrite : null,
+          // 转发时去掉 path 前缀；参数路由没有 * 部分，不支持
+          stripPrefix: false,
           connectOptions: { ...this.connectOptions },
           // 每个后端独立 Agent，见下方 connectOptions 合并之后的创建
           agent: null
+        }
+
+        if (tmp.stripPrefix === true) {
+          if (pt.indexOf('/:') >= 0) {
+            console.error(`${k} ${tmp.path}：stripPrefix 不支持参数路由，已忽略。`)
+          } else {
+            backend_obj.stripPrefix = true
+          }
         }
 
         // FIX: 原来是 typeof tmp.connectOptions（永远 truthy），修正为严格类型判断
@@ -811,7 +837,11 @@ class Proxy {
 
       // 纯 h2：ctx.req 是 ServerHttp2Stream（无 .url），用 :path 伪头；
       // ALPN h2：compat API 保证的 req.url 兜底；h1：req.url
-      urlobj.path = c.major === 2 ? (c.headers[':path'] || c.req.url) : c.req.url
+      // 转发路径：先按 stripPrefix 去掉前缀，rewrite 拿到的是去掉前缀之后的路径
+      let reqPath = c.major === 2 ? (c.headers[':path'] || c.req.url) : c.req.url
+      if (pr.stripPrefix) reqPath = stripPrefixPath(c, reqPath)
+
+      urlobj.path = reqPath
       urlobj.headers = cleanHeadersForHttp1(c.headers)
       urlobj.method = c.method
 
@@ -840,7 +870,7 @@ class Proxy {
       }
 
       if (pr.rewrite) {
-        let rw = pr.rewrite(c, c.major === 2 ? (c.headers[':path'] || c.req.url) : c.req.url)
+        let rw = pr.rewrite(c, reqPath)
 
         if (rw) {
           let path_typ = typeof rw

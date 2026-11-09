@@ -2225,6 +2225,36 @@ const pxy = new Proxy({
 - 降级后 `c.routepath` 会被改写成实际执行的那一条，后续中间件读到的是真实值。
 - 参数路由（不以 `/*` 结尾）不参与降级。
 
+**去掉路径前缀（stripPrefix）：**
+
+后端配置 `stripPrefix: true` 后，转发时去掉该后端的 `path` 前缀，效果类似 nginx 的 `location /local/ { proxy_pass http://backend/; }`。`Proxy`、`ProxyNoAgent`、`Http2Proxy` 三者通用。
+
+```javascript
+const pxy = new Proxy({
+    port: 1234,
+    config: {
+        'a.com': [
+            // /local/x/y?a=1 → 后端收到 /x/y?a=1
+            { path: '/local', url: 'http://127.0.0.1:8001', stripPrefix: true }
+        ]
+    }
+})
+```
+
+| 请求 | 后端收到 |
+|---|---|
+| `/local/x/y?a=1` | `/x/y?a=1` |
+| `/local`、`/local/` | `/` |
+| `/local?q=1` | `/?q=1` |
+| `/local/x/` | `/x/` |
+
+- 转发路径取路由匹配给出的 `*` 部分（`c.param.starPath`），查询串与末尾的 `/` 原样保留。
+- 与 `rewrite` 同时配置时，**先去前缀**，`rewrite` 的 `path` 参数拿到的是去掉前缀之后的路径。
+- 只支持 `true`；`path` 为 `/` 时没有前缀可去，等同不配置。
+- 参数路由（`path` 含 `/:`）没有 `*` 部分，不支持：启动时告警并忽略该项，请求原样转发。
+- 发生跨 host 降级时，`*` 部分相对的是降级前那条更深的路由：另一个 host 声明了 `/local/v2`、本 host 只声明 `/local` 时，`/local/v2/x` 会转成 `/x` 而不是 `/v2/x`。同一套配置里避免这种前缀嵌套。
+- 后端响应里的 `Location`、页面里的绝对路径不会自动加回前缀，需要时用 `resHeadersCallback` 调整，或让后端支持路径前缀配置。
+
 **defaultServer（默认 host）：**
 
 指定请求 Host 未匹配到任何配置时的回退目标，典型用途是把访问已下线域名的流量统一导到某个域名。
@@ -2367,6 +2397,7 @@ pxy.init(app)
 | `resHeaders` | `null` | 附加到响应上的头，头名同样统一转小写 |
 | `resHeadersCallback` | `null` | 函数，自定义处理后端响应头 |
 | `rewrite` | `null` | 函数 `(ctx, path)`，返回改写后的路径，返回空值表示不改写 |
+| `stripPrefix` | `false` | 设为 `true` 时转发前去掉该后端的 `path` 前缀，先于 `rewrite` 执行；不支持参数路由。详见「去掉路径前缀」 |
 | `aliveCheckPath` | `'/'` | 存活检测请求的路径，仅在启用存活检测时使用 |
 | `aliveCheckInterval` | `0` | 存活检测间隔（秒），范围 0 ~ 7200。**默认 `0`，即不检测**，该后端始终视为存活；显式设置为大于 0 的数字才会检测这个后端 |
 | `aliveCheckMethod` | `'GET'` | 存活检测使用的方法，可选 `GET`、`HEAD`、`TRACE`，仅在启用存活检测时使用 |
@@ -2437,7 +2468,7 @@ const pxy = new ProxyNoAgent({
 
 HTTP/2 协议的反向代理，参数与 `Proxy` 基本一致，利用 HTTP/2 连接机制进行保活。
 
-以下行为与 `Proxy` 完全相同，用法参见上一节：`port` 的 key 拼接规则、`defaultServer`、路径匹配与跨 host 降级、未命中处理（同样使用 `@topbit_proxy` 分组）、`config` 中 `path` / `url` / `weight` / `headers` / `rewrite` 等后端配置项，以及自定义 `balancer`。
+以下行为与 `Proxy` 完全相同，用法参见上一节：`port` 的 key 拼接规则、`defaultServer`、路径匹配与跨 host 降级、未命中处理（同样使用 `@topbit_proxy` 分组）、`config` 中 `path` / `url` / `weight` / `headers` / `rewrite` / `stripPrefix` 等后端配置项，以及自定义 `balancer`。
 
 差异在于连接管理：`Http2Proxy` 不使用 `http.Agent`，而是维护 HTTP/2 连接池，因此没有 `maxSockets` / `maxFreeSockets` / `agentKeepAlive`，取而代之的是下面的连接池选项；存活判定也不依赖定时探活，而是以连接池是否持有可用连接为准。
 

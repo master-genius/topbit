@@ -2185,6 +2185,36 @@ Fallback rules:
 - After a fallback, `c.routepath` is rewritten to the path actually used, so later middleware sees the real value.
 - Parameter routes (those not ending in `/*`) do not participate.
 
+**Stripping the path prefix (stripPrefix):**
+
+With `stripPrefix: true` on a backend, the backend's `path` prefix is removed before forwarding, much like nginx's `location /local/ { proxy_pass http://backend/; }`. Works the same in `Proxy`, `ProxyNoAgent` and `Http2Proxy`.
+
+```javascript
+const pxy = new Proxy({
+    port: 1234,
+    config: {
+        'a.com': [
+            // /local/x/y?a=1 → the backend receives /x/y?a=1
+            { path: '/local', url: 'http://127.0.0.1:8001', stripPrefix: true }
+        ]
+    }
+})
+```
+
+| Request | Backend receives |
+|---|---|
+| `/local/x/y?a=1` | `/x/y?a=1` |
+| `/local`, `/local/` | `/` |
+| `/local?q=1` | `/?q=1` |
+| `/local/x/` | `/x/` |
+
+- The forwarded path is the `*` part from route matching (`c.param.starPath`); the query string and a trailing `/` are kept.
+- When combined with `rewrite`, **the prefix is stripped first**: the `path` argument of `rewrite` is the path after stripping.
+- Only `true` is accepted; with `path: '/'` there is no prefix to strip, so it has no effect.
+- Parameter routes (`path` containing `/:`) have no `*` part and are not supported: a warning is printed at startup, the option is ignored, and requests are forwarded unchanged.
+- After a cross-host fallback, the `*` part is relative to the deeper route matched before falling back: if another host declares `/local/v2` and this host only declares `/local`, `/local/v2/x` becomes `/x`, not `/v2/x`. Avoid nesting prefixes like this within one configuration.
+- `Location` headers and absolute paths in pages returned by the backend do not get the prefix added back; adjust them with `resHeadersCallback`, or configure the backend for a path prefix.
+
 **defaultServer (default host):**
 
 Specifies the fallback target when the request Host matches no configured host. The typical use is routing traffic for retired domains to one canonical domain.
@@ -2327,6 +2357,7 @@ pxy.init(app)
 | `resHeaders` | `null` | Extra headers added to the response; names are lower-cased as well |
 | `resHeadersCallback` | `null` | Function to post-process backend response headers |
 | `rewrite` | `null` | Function `(ctx, path)` returning the rewritten path; a falsy return means no rewrite |
+| `stripPrefix` | `false` | When `true`, strips this backend's `path` prefix before forwarding, ahead of `rewrite`; not supported for parameter routes. See "Stripping the path prefix" |
 | `aliveCheckPath` | `'/'` | Path used by the alive check request; only used when the alive check is enabled |
 | `aliveCheckInterval` | `0` | Alive check interval in seconds, range 0 ~ 7200. **Defaults to `0`, i.e. no checking**: the backend is always treated as alive. Only a value greater than 0 set explicitly enables the check for this backend |
 | `aliveCheckMethod` | `'GET'` | Method used by the alive check; one of `GET`, `HEAD`, `TRACE`; only used when the alive check is enabled |
@@ -2397,7 +2428,7 @@ const pxy = new ProxyNoAgent({
 
 Reverse proxy for HTTP/2 protocol. Parameters are basically the same as `Proxy`, using HTTP/2 connection mechanisms for keep-alive.
 
-The following behave exactly as in `Proxy` — see the previous section for details: the `port` key-appending rules, `defaultServer`, path matching and cross-host fallback, handling of unmatched requests (also via the `@topbit_proxy` group), the backend options in `config` (`path` / `url` / `weight` / `headers` / `rewrite` and so on), and custom `balancer`.
+The following behave exactly as in `Proxy` — see the previous section for details: the `port` key-appending rules, `defaultServer`, path matching and cross-host fallback, handling of unmatched requests (also via the `@topbit_proxy` group), the backend options in `config` (`path` / `url` / `weight` / `headers` / `rewrite` / `stripPrefix` and so on), and custom `balancer`.
 
 The difference is connection management: `Http2Proxy` does not use `http.Agent` but maintains an HTTP/2 connection pool, so `maxSockets` / `maxFreeSockets` / `agentKeepAlive` do not apply — the pool options below take their place. Liveness is likewise not determined by periodic probes but by whether the pool holds a usable connection.
 

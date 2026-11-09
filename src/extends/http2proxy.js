@@ -150,6 +150,22 @@ function validQueueTimeout(v) {
   return typeof v === 'number' && Number.isFinite(v) && v > 0
 }
 
+/**
+ * stripPrefix：转发路径取路由给出的 * 部分，并保留原请求的查询串。
+ * 路由匹配前会剥掉末尾的 /，starPath 因此不带它，按 c.path 补回。
+ * @param {object} c 请求上下文
+ * @param {string} url 原始请求路径（含查询串）
+ */
+function stripPrefixPath(c, url) {
+  const star = (c.param && c.param.starPath) || ''
+  let p = '/' + star
+
+  if (star.length > 0 && c.path[c.path.length - 1] === '/') p += '/'
+
+  const qi = url.indexOf('?')
+  return qi < 0 ? p : p + url.substring(qi)
+}
+
 function fmtpath(path) {
   //必须与 router.addPath() 的归一化保持一致：连续斜杠先合并，
   //否则 pathTable 的 key 与路由注册后的 key 不一致，运行期恒查不到。
@@ -472,6 +488,14 @@ Http2Proxy.prototype.checkAndSetConfig = function (backend_obj, tmp) {
   if (tmp.rewrite && typeof tmp.rewrite === 'function')
     backend_obj.rewrite = tmp.rewrite
 
+  if (tmp.stripPrefix === true) {
+    if (fmtpath(tmp.path).indexOf('/:') >= 0) {
+      console.error(`${tmp.url} ${tmp.path}：stripPrefix 不支持参数路由，已忽略。`)
+    } else {
+      backend_obj.stripPrefix = true
+    }
+  }
+
   if (tmp.connectTimeout && typeof tmp.connectTimeout === 'number' && !isNaN(tmp.connectTimeout))
   {
     backend_obj.connectTimeout = tmp.connectTimeout
@@ -547,6 +571,8 @@ Http2Proxy.prototype.setHostProxy = function (cfg) {
         path: tmp.path,
         pathLength: tmp.path.length,
         rewrite: false,
+        // 转发时去掉 path 前缀；参数路由没有 * 部分，不支持
+        stripPrefix: false,
         weight: 1,
         weightCount: 0,
         reconnDelay: 500,
@@ -768,6 +794,13 @@ Http2Proxy.prototype.mid = function () {
     try {
       if (pr.headers) {
         for (let k in pr.headers) c.headers[k] = pr.headers[k]
+      }
+
+      // 先按 stripPrefix 去掉前缀，rewrite 拿到的是去掉前缀之后的路径
+      if (pr.stripPrefix) {
+        let spath = stripPrefixPath(c, c.major > 1 ? c.headers[':path'] : c.req.url)
+        if (c.major > 1) c.headers[':path'] = spath
+        else c.req.url = spath
       }
 
       if (pr.rewrite) {
