@@ -30,8 +30,8 @@ function check(name, cond, extra = '') {
   cond ? pass++ : fail++;
 }
 
-const H1_BACKEND_PORT = 39921;
-const H2_BACKEND_PORT = 39922;
+const H1_BACKEND_PORT = 0;
+const H2_BACKEND_PORT = 0;
 
 // 后端统一回显：实际收到的目标 Host、x-foo、x-bar-baz，响应头带 x-res: backend
 function echo(h) {
@@ -149,26 +149,47 @@ function startApp(pxy, port, allowHTTP1) {
   const app = new Topbit({ debug: false, http2: true, allowHTTP1, key: KEY, cert: CERT })
   pxy.init(app)
   app.run(port, '127.0.0.1')
+  return app
 }
 
-h1backend.listen(H1_BACKEND_PORT, '127.0.0.1', () => {
-  h2backend.listen(H2_BACKEND_PORT, '127.0.0.1', async () => {
-    // h1 后端：Proxy；h2 后端：Http2Proxy。每个代理各起 ALPN 与纯 h2 两个入口
-    startApp(new Proxy({ config: makeConfig(H1_BACKEND_PORT) }), 39911, true)
-    startApp(new Proxy({ config: makeConfig(H1_BACKEND_PORT) }), 39912, false)
-    startApp(new Http2Proxy({ config: makeConfig(H2_BACKEND_PORT) }), 39913, true)
-    startApp(new Http2Proxy({ config: makeConfig(H2_BACKEND_PORT) }), 39914, false)
-
-    await new Promise(r => setTimeout(r, 600))
-
-    await runMatrix('Proxy(h1后端)', 39911, H1_BACKEND_PORT, [['ALPN h1', callH1], ['ALPN h2', callH2]])
-    await runMatrix('Proxy(h1后端)', 39912, H1_BACKEND_PORT, [['纯 h2', callH2]])
-    await runMatrix('Http2Proxy(h2后端)', 39913, H2_BACKEND_PORT, [['ALPN h1', callH1], ['ALPN h2', callH2]])
-    await runMatrix('Http2Proxy(h2后端)', 39914, H2_BACKEND_PORT, [['纯 h2', callH2]])
-
-    console.log(`\n结果: ${pass} pass, ${fail} fail`)
-    process.exit(fail > 0 ? 1 : 0)
+// 所有端口都用 0（由系统分配），避免固定端口在并发执行时冲突
+function listenZero(server, host) {
+  return new Promise(rv => {
+    server.listen(0, host, () => rv(server.address().port))
   })
+}
+
+// 取应用实际监听端口（可能在 run 时已 listening，也可能稍后才触发）
+function appPort(app) {
+  if (app.server && app.server.listening) return Promise.resolve(app.server.address().port)
+  return new Promise(rv => app.server.once('listening', () => rv(app.server.address().port)))
+}
+
+(async () => {
+  const h1Port = await listenZero(h1backend, '127.0.0.1')
+  const h2Port = await listenZero(h2backend, '127.0.0.1')
+
+  // h1 后端：Proxy；h2 后端：Http2Proxy。每个代理各起 ALPN 与纯 h2 两个入口
+  // 代理不传 port：config key 保持裸 host，与客户端 Host 头匹配
+  const a1 = startApp(new Proxy({ config: makeConfig(h1Port) }), 0, true)
+  const a2 = startApp(new Proxy({ config: makeConfig(h1Port) }), 0, false)
+  const a3 = startApp(new Http2Proxy({ config: makeConfig(h2Port) }), 0, true)
+  const a4 = startApp(new Http2Proxy({ config: makeConfig(h2Port) }), 0, false)
+
+  const [p1, p2, p3, p4] = await Promise.all([a1, a2, a3, a4].map(appPort))
+
+  await new Promise(r => setTimeout(r, 600))
+
+  await runMatrix('Proxy(h1后端)', p1, h1Port, [['ALPN h1', callH1], ['ALPN h2', callH2]])
+  await runMatrix('Proxy(h1后端)', p2, h1Port, [['纯 h2', callH2]])
+  await runMatrix('Http2Proxy(h2后端)', p3, h2Port, [['ALPN h1', callH1], ['ALPN h2', callH2]])
+  await runMatrix('Http2Proxy(h2后端)', p4, h2Port, [['纯 h2', callH2]])
+
+  console.log(`\n结果: ${pass} pass, ${fail} fail`)
+  process.exit(fail > 0 ? 1 : 0)
+})().catch(e => {
+  console.log('FAIL', e.message)
+  process.exit(1)
 })
 
 setTimeout(() => { console.log('FAIL 整体超时'); process.exit(2) }, 120000)

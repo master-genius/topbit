@@ -2,6 +2,7 @@
 
 const http2 = require('node:http2');
 const fs = require('node:fs');
+const cluster = require('node:cluster');
 const process = require('node:process');
 const logger = require('./logger.js');
 const {fpurl} = require('./fastParseUrl.js');
@@ -22,13 +23,14 @@ class Httpt {
     this.midware = options.midware;
     this.service = options.service;
     this.isWorker = options.isWorker;
+    this.rundata = options.rundata;
 
     this.logger = logger;
     this.Context = Context;
     this.fpurl = fpurl;
 
     this.host = '';
-
+    this.server = null;
     this.onRequest = this.onStream;
   }
 
@@ -312,6 +314,16 @@ class Httpt {
     }
     
     this.events = {};
+    let once_listening = () => {
+      let addr = serv.address();
+      if (addr && addr.port) {
+        this.host += `:${addr.port}`;
+        this.rundata.port = addr.port;
+        if (cluster.isWorker) {
+          sendmsg('_report-port', addr.port);
+        }
+      }
+    };
     
     //说明是使用unix socket模式监听服务
     if (typeof port === 'string' && port.indexOf('.sock') > 0) {
@@ -319,15 +331,31 @@ class Httpt {
       serv.listen(port);
     } else if (typeof port === 'object') {
       this.host = port.host || host || '';
+
+      if (port.port !== undefined && port.port !== 0) {
+        (port.port != 443 && port.port != 80) && (this.host += `:${port.port}`);
+      }
+
+      if (port.port === 0) {
+        serv.once('listening', once_listening);
+      }
+
       serv.listen(port);
-      port.port && (port.port != 443 && port.port != 80) && (this.host += `:${port.port}`);
     } else {
       this.host = host;
-      if (port !== 80 && port !== 443) {
+
+      if (port !== 80 && port !== 443 && port !== 0) {
         this.host += `:${port}`;
       }
+
+      if (port === 0) {
+        serv.once('listening', once_listening);
+      }
+
       serv.listen(port, host);
     }
+
+    this.server = serv;
 
     return serv;
   }

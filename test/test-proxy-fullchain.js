@@ -55,57 +55,70 @@ const b4 = http.createServer((rq, rs) => {
 });
 const b5 = http.createServer((rq, rs) => rs.socket.destroy());
 
+// 所有端口用 0（系统分配），避免固定端口在并发执行时冲突。
+// BP 在 listening 后回填；代理端口在 app.run 后取 app.server.address().port。
+const BP = { b1: 0, b2: 0, b3: 0, b4: 0, b5: 0 };
+
+function listenZero(server) {
+  return new Promise(r => server.listen(0, '127.0.0.1', () => r(server.address().port)));
+}
+
 Promise.all([
-  new Promise(r => b1.listen(39811, r)),
-  new Promise(r => b2.listen(39812, r)),
-  new Promise(r => b3.listen(39813, r)),
-  new Promise(r => b4.listen(39814, r)),
-  new Promise(r => b5.listen(39815, r)),
-]).then(() => {
+  listenZero(b1), listenZero(b2), listenZero(b3), listenZero(b4), listenZero(b5)
+]).then(([p1, p2, p3, p4, p5]) => {
+  BP.b1 = p1; BP.b2 = p2; BP.b3 = p3; BP.b4 = p4; BP.b5 = p5;
+
   const { Proxy } = Topbit.extensions;
 
   const pxy = new Proxy({
     setRealIP: true,
     config: {
       'basic.test': [{
-        path: '/', url: 'http://127.0.0.1:39811',
+        path: '/', url: `http://127.0.0.1:${BP.b1}`,
         headers: { 'x-custom-h': 'cv' },
         resHeaders: { 'x-res-static': 'S' }
       }],
       'cb.test': [{
-        path: '/', url: 'http://127.0.0.1:39811',
+        path: '/', url: `http://127.0.0.1:${BP.b1}`,
         resHeadersCallback: c => ({ 'x-res-cb': c.host })
       }],
       'rw.test': [{
-        path: '/old', url: 'http://127.0.0.1:39811',
+        path: '/old', url: `http://127.0.0.1:${BP.b1}`,
         rewrite: (c, p) => '/newpath' + p.substring('/old'.length)
       }],
       'jump.test': [{
-        path: '/jump', url: 'http://127.0.0.1:39811',
+        path: '/jump', url: `http://127.0.0.1:${BP.b1}`,
         rewrite: (c, p) => ({ redirect: 'https://example.com/target' })
       }],
       'w.test': [
-        { path: '/', url: 'http://127.0.0.1:39812', weight: 3 },
-        { path: '/', url: 'http://127.0.0.1:39813', weight: 1 }
+        { path: '/', url: `http://127.0.0.1:${BP.b2}`, weight: 3 },
+        { path: '/', url: `http://127.0.0.1:${BP.b3}`, weight: 1 }
       ],
       'rt.test': [{
-        path: '/', url: 'http://127.0.0.1:39814', requestTimeout: 300
+        path: '/', url: `http://127.0.0.1:${BP.b4}`, requestTimeout: 300
       }],
-      'dead.test': [{ path: '/', url: 'http://127.0.0.1:39815' }],
+      'dead.test': [{ path: '/', url: `http://127.0.0.1:${BP.b5}` }],
       'alive.test': [
+        // 39819 故意不监听：模拟死后端，用于验证存活检测回退
         { path: '/', url: 'http://127.0.0.1:39819', aliveCheckInterval: 1 },
-        { path: '/', url: 'http://127.0.0.1:39811', aliveCheckInterval: 1 }
+        { path: '/', url: `http://127.0.0.1:${BP.b1}`, aliveCheckInterval: 1 }
       ]
     }
   });
 
   const app = new Topbit({ debug: false });
   pxy.init(app);
-  app.run(39810, '127.0.0.1');
+  app.run(0, '127.0.0.1');
 
-  const H = p => ({ host: '127.0.0.1', port: 39810, path: p });
+  const getProxyPort = () => {
+    if (app.server.listening) return Promise.resolve(app.server.address().port);
+    return new Promise(r => app.server.once('listening', () => r(app.server.address().port)));
+  };
 
-  setTimeout(async () => {
+  getProxyPort().then(PP => {
+    const H = p => ({ host: '127.0.0.1', port: PP, path: p });
+
+    setTimeout(async () => {
     // 1. GET 基础转发
     let r = await req({ ...H('/api/data?x=1&y=2'), headers: { host: 'basic.test' } });
     let j = {};
@@ -167,4 +180,8 @@ Promise.all([
       process.exit(fail > 0 ? 1 : 0);
     }, 2600);
   }, 300);
+  });
+}).catch(e => {
+  console.log('FAIL', e && e.message);
+  process.exit(1);
 });

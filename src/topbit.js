@@ -508,6 +508,7 @@ class Topbit {
       midware: this.midware,
       service: this.service,
       isWorker: this.isWorker,
+      rundata: this.rundata
     };
   
     if (this.config.http2 && !this.config.allowHTTP1) {
@@ -615,7 +616,8 @@ class Topbit {
    * @param {object|string} options 选项
    */
   get(path, cb, options='') {
-    return this.router.get(path, cb, options)
+    this.router.get(path, cb, options)
+    return this
   }
 
   /**
@@ -625,7 +627,8 @@ class Topbit {
    * @param {object|string} options 选项
    */
   post(path, cb, options='') {
-    return this.router.post(path, cb, options)
+    this.router.post(path, cb, options)
+    return this
   }
 
   /**
@@ -635,7 +638,8 @@ class Topbit {
    * @param {object|string} options 选项
    */
   put(path, cb, options='') {
-    return this.router.put(path, cb, options)
+    this.router.put(path, cb, options)
+    return this
   }
 
   /**
@@ -645,7 +649,8 @@ class Topbit {
    * @param {object|string} options 选项
    */
   delete(path, cb, options='') {
-    return this.router.delete(path, cb, options)
+    this.router.delete(path, cb, options)
+    return this
   }
 
   /**
@@ -655,7 +660,8 @@ class Topbit {
    * @param {object|string} options 选项
    */
   options(path, cb, options='') {
-    return this.router.options(path, cb, options)
+    this.router.options(path, cb, options)
+    return this
   }
 
   /**
@@ -665,7 +671,8 @@ class Topbit {
    * @param {object|string} options 选项
    */
   patch(path, cb, options='') {
-    return this.router.patch(path, cb, options)
+    this.router.patch(path, cb, options)
+    return this
   }
 
   /**
@@ -675,7 +682,8 @@ class Topbit {
    * @param {object|string} options 选项
    */
   head(path, cb, options='') {
-    return this.router.head(path, cb, options)
+    this.router.head(path, cb, options)
+    return this
   }
 
   /**
@@ -685,7 +693,8 @@ class Topbit {
    * @param {object|string} options 选项
    */
   trace(path, cb, options='') {
-    return this.router.trace(path, cb, options)
+    this.router.trace(path, cb, options)
+    return this
   }
 
   /**
@@ -732,7 +741,8 @@ class Topbit {
    * @param {string} name 请求命名，默认为空字符串，可以不写。
    */
   map(marr, path, callback, name = '') {
-    return this.router.map(marr, path, callback, name);
+    this.router.map(marr, path, callback, name)
+    return this
   }
 
   /**
@@ -741,7 +751,8 @@ class Topbit {
    * @param {string} name 请求命名，默认为空字符串，可以不写。
    */
   any(path, callback, name = '') {
-    return this.router.any(path, callback, name);
+    this.router.any(path, callback, name)
+    return this
   }
 
   initMsgEvent() {
@@ -765,7 +776,8 @@ class Topbit {
         console.error(`\x1b[1;35m${msg.message}\n${hintText}\x1b[0m`);
         sigExit();
     }, 'once');
-  
+
+    return this
   }
   
   /**
@@ -775,22 +787,23 @@ class Topbit {
   on(evt, callback) {
     if (evt === 'requestError') {
       if (typeof callback === 'function') {
-        this.httpServ.requestError = callback;
+        this.httpServ.requestError = callback
       }
-      return this;
+      return this
     }
 
     if (this.server && this.server.on) {
-      this.server.on(evt, callback);
-      return this;
+      this.server.on(evt, callback)
+      return this
     }
 
     if (!this.eventTable[evt]) {
-      this.eventTable[evt] = [ callback ];
+      this.eventTable[evt] = [ callback ]
     } else {
-      this.eventTable[evt].push(callback);
+      this.eventTable[evt].push(callback)
     }
-    return this;
+
+    return this
   }
   
   /**
@@ -798,8 +811,8 @@ class Topbit {
    * @param {object} options 支持选项：group、name。 
    */
   add(midcall, options={}) {
-    this.midware.add(midcall, options);
-    return this;
+    this.midware.add(midcall, options)
+    return this
   }
   
   /**
@@ -853,6 +866,7 @@ class Topbit {
   
   clearService() {
     for (let k in this.service) delete this.service[k];
+    return this;
   }
 
   /**
@@ -868,6 +882,8 @@ class Topbit {
     }
 
     if (!debug || (debug && this.config.debug)) {
+      if (this.rundata.port === 0 && timeout <= 0) timeout = 128
+
       if (timeout > 0) {
         setTimeout(() => {
           this._corePrintServ()
@@ -958,9 +974,9 @@ class Topbit {
    * @param {string|object} msg 要发送的消息。
    * */
   send(evtname, msg, handle=undefined) {
-    if (!cluster.isWorker || !process.send || typeof process.send !== 'function') return;
+    if (!cluster.isWorker || !process.send || typeof process.send !== 'function') return this;
 
-    if (!msg) return;
+    if (!msg) return this;
 
     let typn = typeof msg;
 
@@ -969,17 +985,21 @@ class Topbit {
     msg.type = evtname;
 
     process.send(msg, handle);
+
+    return this
   }
 
   workerMsg(callback) {
     if (cluster.isWorker && callback && typeof callback === 'function') {
       process.on('message', callback);
     }
+
+    return this
   }
 
   daemonMessage() {
     if (cluster.isWorker) {
-      return;
+      return this;
     }
 
     let self = this;
@@ -993,13 +1013,15 @@ class Topbit {
           if (self.msgEvent[msg.type] === undefined) {
             return;
           }
+
           let devt = self.msgEvent[msg.type];
           if (devt.mode === 'once' && devt.count > 0) {
+            delete self.msgEvent[msg.type];
             return;
           }
 
           if (devt.count < 30000000000) {
-            devt.count += 1;
+            devt.count++;
           }
           
           devt.callback(worker, msg, handle);
@@ -1009,6 +1031,8 @@ class Topbit {
         self.config.debug && console.error(err);
       }
     });
+
+    return this
   }
 
   autoWorker(max) {
@@ -1021,20 +1045,21 @@ class Topbit {
     return this;
   }
 
+  getSched() {
+    return cluster.schedulingPolicy
+  }
+
   /**
-   * 调度类型，默认不做任何设置，采用Node.js cluster模块的默认设置。
    * @param {string} sch 
    */
-  sched(sch = '') {
+  sched(sch='rr') {
     if (sch === 'rr') {
-      cluster.schedulingPolicy = cluster.SCHED_RR;
-    } else if (sch === 'none') {
-      cluster.schedulingPolicy = cluster.SCHED_NONE;
-    } else {
-      return cluster.schedulingPolicy;
+      cluster.schedulingPolicy = cluster.SCHED_RR
+    } else if (sch === 'none' || !sch) {
+      cluster.schedulingPolicy = cluster.SCHED_NONE
     }
 
-    return this;
+    return this
   }
 
   _checkDaemonArgs() {
@@ -1051,6 +1076,8 @@ class Topbit {
       serv.unref();
       process.exit(0);
     }
+
+    return this
   }
 
   workerEventHandle() {
@@ -1161,7 +1188,7 @@ class Topbit {
 
     if (typeof port === 'object') {
       if (port.host && typeof port.host === 'string') host = port.host;
-      //if (port.port && typeof port.port === 'number' && port.port > 0 && port.port <= 65535) port = port.port;
+      if (port.host === undefined) port.host = host;
     }
 
     if (this.config.server.SNICallback
@@ -1174,11 +1201,11 @@ class Topbit {
   
     this.rundata.host = (typeof port == 'object' ? (port.host||'') : (typeof port == 'number' ? host : ''));
     this.rundata.port = typeof port == 'object' ? port.port : port;
-  
+
     //如果没有添加路由则添加默认路由
     if (this.router.count === 0) {
-      this.router.get('/*', async c => {
-        c.setHeader('content-type', 'text/html; charset=utf-8').to(_topbit_home_page)
+      this.router.get('/*', async ctx => {
+        ctx.setHeader('content-type', 'text/html; charset=utf-8').to(_topbit_home_page)
       })
     }
   
@@ -1220,7 +1247,7 @@ class Topbit {
     }
 
     this.server = this.httpServ.run(port, host);
-    return this.server;
+    return this;
   }
   //run end
 
@@ -1256,8 +1283,8 @@ class Topbit {
     
     if (typeof port === 'object') {
       if (port.host && typeof port.host === 'string') host = port.host;
+      if (port.host === undefined) port.host = host;
       if (port.workers && typeof port.workers === 'number' && port.workers > 0) num = port.workers;
-      //if (port.port && typeof port.port === 'number' && port.port > 0 && port.port <= 65535) port = port.port;
     }
 
     this._is_daemon_listening = true;
@@ -1285,6 +1312,15 @@ class Topbit {
 
       this.workerCount.total = num;
       this.rundata.port = typeof port === 'object' ? port.port : port;
+      if (this.rundata.port === 0) {
+        //cluster master模式下，端口号为0表示随机端口，这时候需要在子进程中获取实际的端口号。
+        //因为子进程可能是端口重用模式也可能是round robin模式，所以直接通过消息通信的方式。
+        this.setMsgEvent('_report-port', (w, msg, handle = undefined) => {
+          if (msg.message && typeof msg.message === 'number') {
+            this.rundata.port = msg.message;
+          }
+        }, 'once');
+      }
       //根据num设定secure的内存限制。
       if (num > 1) {
         for (let k in this.secure) {
@@ -1310,9 +1346,7 @@ class Topbit {
       this.clearService();
       this.router.clear();
       this.midware.midGroup = {};
-
       this.workerEventHandle();
-
       this.keepWorkers();
 
       for (let i = 0; i < num; i++) {
@@ -1328,7 +1362,7 @@ class Topbit {
       }
 
       this.server = this.run(port, host);
-      return this.server;
+      return this;
     }
   }
 

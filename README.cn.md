@@ -74,6 +74,7 @@ const app = new Topbit({
 
 //输出服务信息并运行服务
 //printServInfo(timeout=0, debug=true)：timeout>0 则延迟输出，否则微任务内输出；
+//port 为 0（随机端口）且未显式指定 timeout 时，默认延迟 128ms，以便拿到真实端口。
 //第一个参数也可以直接传布尔值（会被当作 debug）。只在 debug 为真且 config.debug 为真时才打印。
 //cluster 下 worker 会把路由表通过消息交给 master 统一打印。返回 this，可链式接 run()。
 app.printServInfo().run(1234)
@@ -178,7 +179,7 @@ app.put('/p', async c => {
 })
 
 //默认监听 0.0.0.0，run(port, host) 两个参数，port缺省2368。
-//port也可以传对象，但只识别其中的host，端口仍取第一参数。
+//port也可以传对象 {port, host}，两个字段都会生效；未给 host 时按第二个参数或默认 0.0.0.0。
 app.printServInfo().run(8080)
 
 ```
@@ -461,7 +462,7 @@ r.checkRoute('/x/:id/*')
 
 **topbit.prototype.group(group_name, callback, prefix=true)**
 
-- group_name 是一个字符串，表示路由分组的名称。当它符合**前缀字符集**（`/`? + 字母/数字/`_`/`-`/`/`，长度 1~500，见 `src/router.js:21`）时，同时作为路由前缀拼进路径。
+- group_name 是一个字符串，表示路由分组的名称。当它符合**前缀字符集**（`/`? + 字母/数字/`_`/`-`/`/`，长度 1~500）时，同时作为路由前缀拼进路径。
 
 - callback 回调函数，回调函数接收的参数仍然可以调用middleware和group，同时可以调用get、post等方法添加路由。若第二个参数直接传布尔值，它会被当作 `prefix`，此时不执行回调、只返回可用于挂载的 route 对象。
 
@@ -1000,7 +1001,7 @@ app.run(1234)
     maxConn : 2560,
 
     //单个IP在单位时间(unitTime)内可建立的连接数，0表示不限制。
-    //超限时框架直接 destroy 该连接（src/connfilter.js:77-79），不返回任何响应。
+    //超限时框架直接 destroy 该连接，不返回任何响应。
     maxIPRequest: 0,
 
     //针对IP的限流单位时间，1表示1秒，默认为30秒，0.1 ~ 86400
@@ -1108,7 +1109,7 @@ app.run(1234)
 
 **配置生效规则**
 
-以上选项并非都能随意取值，框架对每个选项做了类型与范围校验（`src/optionsCheck.js`）：
+以上选项并非都能随意取值，框架对每个选项做了类型与范围校验：
 
 - 校验不通过时**只会延迟输出一条黄色告警，并不会写入 config**，实际表现是「静默保持默认值」，既不抛错也不中断启动。配置改了不生效时，先看控制台有没有这条告警。
 - 未识别的选项名同样只输出一条「未知选项」告警后被忽略。
@@ -1154,7 +1155,7 @@ app.run(1234)
 | ext | 助手函数集合，包含：`aesDecrypt aesEncrypt bigId ctype delay extName extnameType hmacsha1 makeId makeName md5 nrand pipe randstring readFile readb serialId sha1 sha256 sha512 sm3 timestr uuid writeFile`。 |
 | to(data) | 函数，用来设置ctx.data的数据。返回 undefined，因此不能作为链式调用的中间环节；别名 `ok`、`oo` 指向同一个函数。 |
 | write(data) | 直接写入数据到客户端。HTTP/2 下若消息头尚未发送会先触发 respond。 |
-| moveFile(file:object, target_filepath:string) | 函数，把上传文件写出到指定路径。实现是从 `ctx.rawBody` 按 `file.start`/`file.length` 切片写入新文件（`fs.open(target,'w+',0o644)`），返回写入的字节数；不是 rename，目标目录不存在会抛 ENOENT。 |
+| moveFile(file:object, target_filepath:string) | 函数，把上传文件写出到指定路径，返回写入的字节数。注意这是重新写出内容而非重命名，目标目录不存在会抛 ENOENT。 |
 | status() | 传数字时设置状态码并返回this；**不传参数时返回当前状态码**（HTTP/2 从 `:status` 读取，缺省返回200）。 |
 | setHeader(k, v) | 函数，设置消息头。HTTP/1.1 直接调用 `res.setHeader`，调用时消息头即已写出；HTTP/2 只缓存到 `ctx.dataHeaders`，要等 `sendHeader`/`write`/`pipe` 时才发出。只有 HTTP/2 支持第一个参数传对象做批量设置。 |
 | removeHeader(k) | 函数，移除等待发送的消息头。HTTP/1.1 在响应头已发出之后调用会抛错。 |
@@ -1214,7 +1215,7 @@ app.run(1234)
 
 ## 扩展请求上下文
 
-如果需要给请求上下文的对象添加扩展支持，可以通过app实例的 `httpServ.Context` 实现。此属性是请求上下文的构造函数（注意是**大写的 `Context`**，`http1.js:27`、`http2.js:27` 都是 `this.Context = Context`；写成小写 `context` 取到 undefined，`.prototype` 直接抛 TypeError）。
+如果需要给请求上下文的对象添加扩展支持，可以通过app实例的 `httpServ.Context` 实现。此属性是请求上下文的构造函数（注意是**大写的 `Context`**；写成小写 `context` 取到 undefined，`.prototype` 直接抛 TypeError）。
 
 HTTP/1.1 与 HTTP/2 用的是两个不同的上下文构造函数，需要分别扩展，或者按当前协议判断后再挂。
 
@@ -1258,7 +1259,7 @@ run接口的参数为：port、host。host默认为0.0.0.0。还可以是sockPat
 
 daemon的前两个参数和run一致，支持第三个参数是一个数字，表示要使用多少个子进程处理请求。默认为0，这时候会自动根据CPU核心数量创建子进程。之后，会保持子进程数量的稳定，在子进程意外终止后会创建新的子进程补充。
 
-**关于子进程数量的上限：传入的数值如果超过 CPU 核心数量的 2 倍，并不会被截断到 2 倍，而是被整个丢弃、回落到默认策略**（`topbit.js:1273-1285`）。默认策略是：取 CPU 核心数，若核心数大于 2 则再减 1。传 `0` 同样走默认策略。
+**关于子进程数量的上限：传入的数值如果超过 CPU 核心数量的 2 倍，并不会被截断到 2 倍，而是被整个丢弃、回落到默认策略**。默认策略是：取 CPU 核心数，若核心数大于 2 则再减 1。传 `0` 同样走默认策略。
 
 示例：
 
@@ -1277,6 +1278,58 @@ app.daemon(1234, 2)
 app.daemon(1234, 'localhost', 3)
 
 ```
+
+### 随机端口（port = 0）
+
+`port` 传 `0`（或 `{port: 0}`）时，由操作系统分配空闲端口，适用于测试、多实例部署，或让服务自行挑选可用端口。
+
+```javascript
+
+//由系统分配端口
+app.run(0, '127.0.0.1')
+
+//对象形式同样支持
+app.run({port: 0, host: '127.0.0.1'})
+
+//daemon 模式也可以
+app.daemon(0, '127.0.0.1', 2)
+
+```
+
+**获取实际端口：** 监听完成前端口号仍是 `0`，取真实端口请使用 `app.rundata.port` 或 `app.server.address().port`。
+
+```javascript
+
+app.run(0, '127.0.0.1')
+
+app.server.once('listening', () => {
+  console.log('实际端口：', app.server.address().port)
+})
+
+```
+
+**在 daemon 模式下**，实际端口由 worker 进程通过 IPC 上报，master 会在首个 worker 监听完成时回填 `app.rundata.port`。所有 worker 共享同一个监听端口，因此上报值是唯一的。
+
+**在 HTTP/2 与 HTTP/1.1 兼容模式（`http2: true` + `allowHTTP1: true`）下同样支持** `port = 0`。
+
+### 获取底层 server 实例
+
+`app.server` 指向框架内部创建的 Node.js server 实例（`http.Server`、`https.Server` 或 `http2.Http2SecureServer`，取决于配置）。需要直接操作底层能力时使用它，例如：
+
+```javascript
+
+//获取监听端口
+app.server.address()
+
+//主动停止服务
+app.server.close()
+
+//监听底层事件
+app.server.on('connection', sock => {})
+
+```
+
+需要注意，`run()` 和 `daemon()` 返回的是应用实例本身，便于链式调用，因此底层 server 统一通过 `app.server` 取得。
 
 ## 日志
 
@@ -1559,7 +1612,7 @@ https_server.listen(2026)
 
 ## 请求限流
 
-框架层面提供的限流是基于IP地址的计算和过滤，避免同一个IP地址密集的发送请求。若使用HTTP/2协议，则需要配合使用扩展 `StreamLimit`（源文件是 `http2limit.js`，但注册进 `Topbit.extensions` 的键名是 **`StreamLimit`**，两者不同名）。
+框架层面提供的限流是基于IP地址的计算和过滤，避免同一个IP地址密集的发送请求。若使用HTTP/2协议，则需要配合使用扩展 `StreamLimit`。
 
 ```javascript
 'use strict';
@@ -1619,7 +1672,20 @@ app.daemon(1234, '0.0.0.0', 3)
 
 - 它很快，并且我们一直在都在关注优化。
 
-- 提供了一个sched函数用来快速设置cluster模式的调度方式，支持参数为'rr'或'none'，本质就是设置cluster.schedulingPolicy的值。传入其它值（包括不传）时**不返回 this，而是返回当前的 schedulingPolicy**，因此不能无条件接在链式调用后面。
+- 提供了两个函数用于 cluster 模式的调度方式，本质就是读写 `cluster.schedulingPolicy`：
+
+  - `sched(sch = 'rr')` 用于**设置**策略，参数为 `'rr'`（轮询，`SCHED_RR`）或 `'none'`（由操作系统调度，`SCHED_NONE`）。不传参时默认使用 `'rr'`；传入空字符串或 `null` 等假值时按 `'none'` 处理；传入其它未知值时不做任何修改。无论传入什么，都返回 `this`，可以接在链式调用后面。
+
+  - `getSched()` 用于**读取**当前策略，返回 `cluster.SCHED_RR`（值为 `2`）或 `cluster.SCHED_NONE`（值为 `1`）。
+
+  ```javascript
+  app.sched('none').autoWorker(8).daemon(1234, 4)
+
+  //读取当前策略
+  console.log(app.getSched() === cluster.SCHED_RR ? '轮询' : '系统调度')
+  ```
+
+  > 注意：`sched()` 在不传参时是**设置**为 `'rr'`，而不是读取。读取请用 `getSched()`。
 
 
 框架在初始化会自动检测内存大小并设定相关上限，你可以在初始化后，通过更改secure中的属性来更改限制，这需要你使用daemon接口，也就是使用master管理子进程的模式。
@@ -1729,13 +1795,13 @@ app.run(1235)
 | Timing         | 统计各请求方法各路由的耗时，可输出到文件。                              |
 | MixLogger      | 聚合或接管框架日志，cluster 下汇总各 worker 的日志。                    |
 | SetFinal       | 自定义最终的响应处理函数，可按协议分别设置。                            |
-| StreamLimit    | HTTP/2 单连接密集流限流（源文件名是 `http2limit.js`）。                 |
+| StreamLimit    | HTTP/2 单连接密集流限流。                 |
 | ProxyNoAgent   | 不使用 Agent 的 HTTP/1.1 反向代理实现，参数与 Proxy 基本一致。           |
 | Http2Pool      | HTTP/2 上游连接池，由 Http2Proxy 内部使用，**不是中间件，不要直接注册**。 |
 
-> 这张表的键来自 `Topbit.extensions`，取的是**导出项自身的 `.name`，与文件名无关** —— 例如 `http2limit.js` 对应的键是 `StreamLimit`。以 `_` 或 `!` 开头的文件会被跳过（`src/_loadExtends.js:17-20`）。
+> 这张表的键来自 `Topbit.extensions`，取的是**导出项自身的 `.name`，与文件名无关** —— 例如 `http2limit.js` 对应的键是 `StreamLimit`。以 `_` 或 `!` 开头的文件会被跳过。
 
-**类式扩展的注册契约**（自建扩展必读）：`app.use/pre/add` 接收实例时，只认两种形态，否则直接抛 `callback and middleware function must use async`（`src/midcore.js:80-96`）：
+**类式扩展的注册契约**（自建扩展必读）：`app.use/pre/add` 接收实例时，只认两种形态，否则直接抛 `callback and middleware function must use async`：
 
 1. 实例有 `mid()` 方法 —— 框架调用它，取**返回值**作为中间件（返回值必须是 async 函数）；
 2. 实例有 `middleware` 方法 —— 必须是 `async` 声明（构造器名为 `AsyncFunction`），框架自动 `bind` 实例。
@@ -2015,7 +2081,7 @@ s.handle = async (ctx) => {
 }
 ```
 
-> `handle` 只能通过 `s.handle = ...` 赋值，**不能经构造函数传入** —— `src/extends/sse.js:114` 的 `case 'handle'` 分支写的是 `this[k] = optionsp[k]`（`optionsp` 未定义），构造时传 `handle`/`handleClose`/`handleError` 会抛 ReferenceError。
+> `handle` 只能通过 `s.handle = ...` 赋值，**不能经构造函数传入** —— 构造时传 `handle`/`handleClose`/`handleError` 会抛 ReferenceError。
 > 同理 `handleClose`、`handleError` 也需用赋值方式设置。SSE 各项默认值：`timeout 15000`、`retry 0`、`timeSlice 1000`、`mode 'timer'`。
 
 ---
@@ -2655,7 +2721,7 @@ let pmbody = new ParamCheck({
 app.use(pmbody, {method: ['POST', 'PUT'], name: 'login'})
 ```
 
-> body 检测的生效条件：`c.body !== c.rawBody && typeof c.body === 'object'`（`src/extends/paramcheck.js:238`）。也就是说只有被 bodyparser 成功解析成对象的请求才会检测，解析失败或是非对象 body 直接跳过。
+> body 检测的生效条件：`c.body !== c.rawBody && typeof c.body === 'object'`。也就是说只有被 bodyparser 成功解析成对象的请求才会检测，解析失败或是非对象 body 直接跳过。
 
 > ParamCheck 的选项 switch 对未知 key 是 `default: this[k] = options[k]`（`:52-54`）——**拼错的选项名不告警，会静默变成一个实例属性**。可用选项为 `key`、`rule`、`errorMessage`（默认 `"提交数据不符合要求"`）、`denyMessage`（默认 `'存在禁止提交的数据'`）、`deny`、`deleteDeny`；其中 `key` 只能是 `query`、`param`、`body`。
 
@@ -2691,7 +2757,7 @@ let r = j.verify(token)
 app.pre(j.mid()) 
 ```
 
-> `mid()` 读取的是 `c.headers.authorization` 的**原值**，不会剥掉 `Bearer ` 前缀（`src/extends/jwt.js:197`，读不到时才回退取 `c.query.token`）。若客户端按惯例发 `Authorization: Bearer xxx`，需要自己在进入中间件前净化前缀，否则恒定验签失败。
+> `mid()` 读取的是 `c.headers.authorization` 的**原值**，不会剥掉 `Bearer ` 前缀（读不到时才回退取 `c.query.token`）。若客户端按惯例发 `Authorization: Bearer xxx`，需要自己在进入中间件前净化前缀，否则恒定验签失败。
 
 ---
 
@@ -2747,7 +2813,7 @@ app.run(1234)
 // ctx.clearSession()  - 清空 Session
 ```
 
-> Session 依赖 Cookie 扩展：内部读写的是 `ctx.box.cookie`（`session.js:89`），所以必须先 `use(new Cookie())` 再 `use(sess)`。
+> Session 依赖 Cookie 扩展：内部读写的是 `ctx.box.cookie`，所以必须先 `use(new Cookie())` 再 `use(sess)`。
 > `init()` 是把 `setSession/getSession/deleteSession/clearSession` 挂到**当前协议的** `app.httpServ.Context.prototype` 上；HTTP/1.1 与 HTTP/2 是两个不同的构造函数，只跑一种协议时按实际那个即可。
 
 ---
@@ -2906,7 +2972,7 @@ $ node test.js x --host=1.2.3.4 --https --http2 --test --port=2010 --id 1,2,3,4,
 
 > **不支持枚举/数组型选项。** 选项没有 `limit` 之类的取值白名单，写了也不生效（静默忽略）。要做取值白名单请用 `callback` 回落；要传列表请用逗号分隔一个字符串，再在 `callback` 里 split。
 >
-> 另外两条静默行为：同一个 flag 重复传时**后者覆盖前者**（没有数组累积）；`--flag=false` 对 bool 类型**仍解析为 true**（源码明确「暂不支持 --bool=false」，`src/lib/npargv.js:231`），要关闭布尔项只能不传。
+> 另外两条静默行为：同一个 flag 重复传时**后者覆盖前者**（没有数组累积）；`--flag=false` 对 bool 类型**仍解析为 true**（源码明确「暂不支持 --bool=false」），要关闭布尔项只能不传。
 
 ### autoDefault自动设定默认值
 
@@ -2986,7 +3052,7 @@ parseArgv(schema, {
 
 - 如果启用了子命令（options.commands），则位置1会自动在解析时从子命令后开始。
 
-- ⚠ 位置号按 **argv 槽位**计算，**选项名和选项值同样占槽位**。而且 `$N` 的检查早于 `--key=value` 的解析（`src/lib/npargv.js:198-209`），所以像 `node x.js --https abc` 这样配置了 `$1` 时，`$1` 取到的是 `--https` 而不是 `abc`。使用位置参数时，请把位置参数排在选项之前，或改用 `list` 收集。
+- ⚠ 位置号按 **argv 槽位**计算，**选项名和选项值同样占槽位**。而且 `$N` 的检查早于 `--key=value` 的解析，所以像 `node x.js --https abc` 这样配置了 `$1` 时，`$1` 取到的是 `--https` 而不是 `abc`。使用位置参数时，请把位置参数排在选项之前，或改用 `list` 收集。
 
 注意：子命令是解析时的第一个参数，用于脚本的子命令功能。
 
@@ -3014,7 +3080,7 @@ let {args} = npargv({
 
 TopbitLoader 是 Topbit 框架官方推荐的「自动化加载器」扩展，彻底告别手动 `app.get()`、`app.use()` 的繁琐写法。
 
-导出名有两个，它们是**并存的两种加载器实现**（`topbit.js:1349-1350` 同时导出），不是新旧版本关系：`Topbit.Loader`（别名 `Topbit.TopbitLoader`，`src/loader/loadernext.js`）是推荐使用的实现；`Topbit.ClassicLoader`（`src/loader/loader.js`）是另一套独立实现。两者配置项不通用 —— `deep`/`subgroup`/`multi`/`fileAsGroup` 只在 `ClassicLoader` 生效，传给 `Loader` 会被静默忽略。
+导出名有两个，它们是**并存的两种加载器实现**（两者同时导出），不是新旧版本关系：`Topbit.Loader`（别名 `Topbit.TopbitLoader`）是推荐使用的实现；`Topbit.ClassicLoader` 是另一套独立实现。两者配置项不通用 —— `deep`/`subgroup`/`multi`/`fileAsGroup` 只在 `ClassicLoader` 生效，传给 `Loader` 会被静默忽略。
 
 它实现了真正的 **MCM 模式**（Middleware → Controller → Model），类似 MVC 但更轻量、更符合 Topbit 的极致性能哲学。
 
@@ -3026,7 +3092,7 @@ TopbitLoader 是 Topbit 框架官方推荐的「自动化加载器」扩展，�
 
 TopbitToken 是专为 Topbit 框架打造的零依赖、极简、高安全的加密用户凭证（Token）系统。
 
-它完全基于 Node.js 原生 `crypto` 实现，支持的算法（`src/token/token.js` 的 `alg/algorithm` 白名单，大小写不敏感）：
+它完全基于 Node.js 原生 `crypto` 实现，支持的算法（大小写不敏感）：
 
 - AES-256-GCM（默认，推荐）
 - AES-192-GCM

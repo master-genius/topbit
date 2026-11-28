@@ -75,10 +75,16 @@ class Monitor {
         workers : []
     }
 
-    queueMicrotask(() => {
+    let listen_timeout = 0
+    let set_listen = () => {
       this.loadjson.listen = `${this.rundata.host}:${this.rundata.port}`
-    })
+      if (this.rundata.port === 0 && listen_timeout < 900) {
+        listen_timeout++
+        setTimeout(set_listen, 100)
+      }
+    }
 
+    queueMicrotask(set_listen)
   }
 
   autoWorker() {

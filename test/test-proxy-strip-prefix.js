@@ -50,14 +50,14 @@ const apps = [];
 for (const [name, Cls] of [['Proxy', Proxy], ['ProxyNoAgent', ProxyNoAgent]]) {
   const app = new Topbit({ debug: false, parseBody: false });
   new Cls({ port: PORT[name], config: makeConfig(seen[name]) }).init(app);
-  apps.push(app.run(PORT[name], '127.0.0.1'));
+  apps.push(app.run(PORT[name], '127.0.0.1').server);
 }
 
 const hasCert = fs.existsSync(KEY) && fs.existsSync(CERT);
 if (hasCert) {
   const app = new Topbit({ debug: false, parseBody: false, http2: true, key: KEY, cert: CERT });
   new Proxy({ port: PORT.H2, config: makeConfig(seen.H2) }).init(app);
-  apps.push(app.run(PORT.H2, '127.0.0.1'));
+  apps.push(app.run(PORT.H2, '127.0.0.1').server);
 }
 
 console.error = origError;

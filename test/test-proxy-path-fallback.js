@@ -9,54 +9,70 @@ const http = require('node:http');
 const Topbit = require('../src/topbit.js');
 const { Proxy } = Topbit.extensions;
 
-const PORT = 39301;
-const BK = { A_API: 39311, A_STATIC: 39312, B_ROOT: 39313, C_V2: 39314 };
+// 所有端口都用 0（由系统分配），避免固定端口在并发执行时冲突。
+// 后端端口在 listening 后回填，代理与应用端口同理。
+const BK = { A_API: 0, A_STATIC: 0, B_ROOT: 0, C_V2: 0 };
 
-for (const [name, port] of Object.entries(BK)) {
-  http.createServer((q, r) => r.end(`${name}:${q.url}`)).listen(port);
+async function listenZero(server) {
+  await new Promise(rv => server.listen(0, '127.0.0.1', rv));
+  return server.address().port;
 }
 
-// a.com : /api, /static      b.com : /（只有根）      c.com : /api/v2（只有深路径）
-const CFG = {
-  'a.com': [
-    { path: '/api',    url: `http://127.0.0.1:${BK.A_API}` },
-    { path: '/static', url: `http://127.0.0.1:${BK.A_STATIC}` }
-  ],
-  'b.com': [{ path: '/',       url: `http://127.0.0.1:${BK.B_ROOT}` }],
-  'c.com': [{ path: '/api/v2', url: `http://127.0.0.1:${BK.C_V2}` }]
-};
+(async () => {
+  // ---- 启动后端 ----
+  for (const name of Object.keys(BK)) {
+    const s = http.createServer((q, r) => r.end(`${name}:${q.url}`));
+    BK[name] = await listenZero(s);
+  }
 
-const app = new Topbit({ parseBody: false });
-const pxy = new Proxy({ port: PORT, config: CFG });
-pxy.init(app);
+  // a.com : /api, /static      b.com : /（只有根）      c.com : /api/v2（只有深路径）
+  const CFG = {
+    'a.com': [
+      { path: '/api',    url: `http://127.0.0.1:${BK.A_API}` },
+      { path: '/static', url: `http://127.0.0.1:${BK.A_STATIC}` }
+    ],
+    'b.com': [{ path: '/',       url: `http://127.0.0.1:${BK.B_ROOT}` }],
+    'c.com': [{ path: '/api/v2', url: `http://127.0.0.1:${BK.C_V2}` }]
+  };
 
-// 应用自有的业务路由：不在 pathTable 里，必须不被代理吞掉
-app.get('/admin/:id', async c => c.text(`biz-admin:${c.param.id}`));
+  const app = new Topbit({ parseBody: false });
+  // 不传 port：代理不做 config key 的端口拼接，key 保持裸 host，
+  // 与客户端不带端口的 Host 头一致。
+  const pxy = new Proxy({ config: CFG });
+  pxy.init(app);
 
-app.run(PORT);
+  // 应用自有的业务路由：不在 pathTable 里，必须不被代理吞掉
+  app.get('/admin/:id', async c => c.text(`biz-admin:${c.param.id}`));
 
-// ---- 结构断言：pathFallback 的内容 ----
-// port 非 80/443 时 setHostProxy 会把裸 key 改写为 host:port，断言需用改写后的 key
-const K = h => `${h}:${PORT}`;
+  app.run(0, '127.0.0.1');
 
-// 全局 pathTable = { '/api/*', '/static/*', '/*', '/api/v2/*' }
-assert.strictEqual(pxy.pathFallback[K('a.com')]['/api/v2/*'], '/api/*',
-  'a.com 的 /api/v2/* 应降级到自己的 /api/*');
-assert.strictEqual(pxy.pathFallback[K('a.com')]['/*'], undefined,
-  'a.com 没声明 /，/* 不应有降级项');
+  const PORT = await new Promise(rv => {
+    if (app.server.listening) return rv(app.server.address().port);
+    app.server.once('listening', () => rv(app.server.address().port));
+  });
 
-assert.strictEqual(pxy.pathFallback[K('b.com')]['/api/*'], '/*', 'b.com 一切降到 /*');
-assert.strictEqual(pxy.pathFallback[K('b.com')]['/static/*'], '/*', 'b.com 一切降到 /*');
-assert.strictEqual(pxy.pathFallback[K('b.com')]['/api/v2/*'], '/*',
-  'b.com 没有 /api，应继续降到 /*');
+  // ---- 结构断言：pathFallback 的内容 ----
+  // port 为空时 config key 保持裸 host，断言直接用 host
+  const K = h => h;
 
-assert.strictEqual(pxy.pathFallback[K('c.com')], undefined,
-  'c.com 只声明深路径且无 /，不应有任何降级项');
+  // 全局 pathTable = { '/api/*', '/static/*', '/*', '/api/v2/*' }
+  assert.strictEqual(pxy.pathFallback[K('a.com')]['/api/v2/*'], '/api/*',
+    'a.com 的 /api/v2/* 应降级到自己的 /api/*');
+  assert.strictEqual(pxy.pathFallback[K('a.com')]['/*'], undefined,
+    'a.com 没声明 /，/* 不应有降级项');
 
-assert.strictEqual(pxy.pathFallback[K('a.com')]['/admin/:id'], undefined,
-  '业务路由不在 pathTable 里，不应出现在降级映射中');
+  assert.strictEqual(pxy.pathFallback[K('b.com')]['/api/*'], '/*', 'b.com 一切降到 /*');
+  assert.strictEqual(pxy.pathFallback[K('b.com')]['/static/*'], '/*', 'b.com 一切降到 /*');
+  assert.strictEqual(pxy.pathFallback[K('b.com')]['/api/v2/*'], '/*',
+    'b.com 没有 /api，应继续降到 /*');
 
-console.log('PASS pathFallback 预计算内容正确');
+  assert.strictEqual(pxy.pathFallback[K('c.com')], undefined,
+    'c.com 只声明深路径且无 /，不应有任何降级项');
+
+  assert.strictEqual(pxy.pathFallback[K('a.com')]['/admin/:id'], undefined,
+    '业务路由不在 pathTable 里，不应出现在降级映射中');
+
+  console.log('PASS pathFallback 预计算内容正确');
 
 // ---- 补充结构断言：最长前缀优先、深层逐级、去重、双 key、原型键 ----
 {
@@ -149,25 +165,32 @@ const cases = [
   ['b.com', '/admin/7',     'biz-admin:7',         '业务路由不被代理吞掉']
 ];
 
-setTimeout(() => {
+  await new Promise(r => setTimeout(r, 400));
+
   let i = 0, failed = 0;
 
-  const next = () => {
-    if (i >= cases.length) {
-      console.log(`\ntest-proxy-path-fallback: ${failed === 0 ? '全部通过' : failed + ' 个用例失败'}`);
-      process.exit(failed === 0 ? 0 : 1);
-    }
+  await new Promise(resolve => {
+    const next = () => {
+      if (i >= cases.length) return resolve();
 
-    const [host, path, expect, desc] = cases[i++];
+      const [host, path, expect, desc] = cases[i++];
 
-    req(host + ':' + PORT, path, (code, body) => {
-      const pass = body === expect;
-      if (!pass) failed++;
-      console.log(`${pass ? 'PASS' : 'FAIL'} ${desc}`);
-      if (!pass) console.log(`     期望 ${JSON.stringify(expect)}，实际 ${code} ${JSON.stringify(body)}`);
-      next();
-    });
-  };
+      // Host 头不带端口，匹配 config 的裸 host key
+      req(host, path, (code, body) => {
+        const pass = body === expect;
+        if (!pass) failed++;
+        console.log(`${pass ? 'PASS' : 'FAIL'} ${desc}`);
+        if (!pass) console.log(`     期望 ${JSON.stringify(expect)}，实际 ${code} ${JSON.stringify(body)}`);
+        next();
+      });
+    };
 
-  next();
-}, 400);
+    next();
+  });
+
+  console.log(`\ntest-proxy-path-fallback: ${failed === 0 ? '全部通过' : failed + ' 个用例失败'}`);
+  process.exit(failed === 0 ? 0 : 1);
+})().catch(e => {
+  console.error('FAIL', e.message);
+  process.exit(1);
+});

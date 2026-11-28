@@ -58,7 +58,9 @@ const app = new Topbit({
 
 //in debug mode, output service info and run the service
 //printServInfo(timeout=0, debug=true): with timeout>0 the output is delayed, otherwise it
-//is printed within a microtask; the first argument may also be a boolean (taken as debug).
+//is printed within a microtask. When port is 0 (random port) and timeout is not given
+//explicitly, it defaults to a 128ms delay so the real port is available.
+//The first argument may also be a boolean (taken as debug).
 //It only prints when debug is true and config.debug is true.
 //Under cluster, workers hand the route table to the master via a message for unified printing.
 //Returns this, so run() can be chained onto it.
@@ -128,7 +130,7 @@ Besides the same-named shortcuts, there are two multi-method mounting entry poin
 - `app.any(path, callback, name)`: mounts the route to all 8 request methods at once.
 - `app.map(methods, path, callback, name)`: mounts by an array of methods, e.g. `app.map(['GET','HEAD'], '/p', handler)`.
 
-Route callbacks (and middleware callbacks) **must be `async` functions**. A synchronous function is rejected at registration time with `callback and middleware function must use async` (`src/midcore.js:96`).
+Route callbacks (and middleware callbacks) **must be `async` functions**. A synchronous function is rejected at registration time with `callback and middleware function must use async`.
 
 **Example:**
 
@@ -164,7 +166,8 @@ app.put('/p', async c => {
 })
 
 // Defaults to listening on 0.0.0.0, two parameters run(port, host), port defaults to 2368.
-// port may also be an object, but only host is recognized from it; the port still comes from the first argument.
+// port may also be an object {port, host}; both fields take effect. When host is
+// omitted it falls back to the second argument, or the default 0.0.0.0.
 app.printServInfo().run(8080)
 
 ```
@@ -437,7 +440,7 @@ You can use `app.middleware` to specify middleware and use the returned `group` 
 
 **topbit.prototype.group(group_name, callback, prefix=true)**
 
-- `group_name` is a string representing the route group name. When it matches the **prefix character set** (`/`? + letters/digits/`_`/`-`/`/`, length 1~500, see `src/router.js:21`), it is also concatenated into the path as the route prefix.
+- `group_name` is a string representing the route group name. When it matches the **prefix character set** (`/`? + letters/digits/`_`/`-`/`/`, length 1~500), it is also concatenated into the path as the route prefix.
 - `callback` is a callback function. The parameters received by the callback can still call `middleware` and `group`, as well as `get`, `post`, etc., to add routes. If the second argument is a boolean, it is treated as `prefix`: the callback is not executed and only the mountable route object is returned.
 - `prefix` is a boolean, defaults to `true`. It controls whether `group_name` is added as a route prefix. It only acts as a prefix when `group_name` matches the prefix character set above.
 
@@ -1072,7 +1075,7 @@ Full configuration options for app initialization are as follows. Please read th
 
 **Configuration activation rules**
 
-Not every value above is free to take. The framework validates the type and range of every option (`src/optionsCheck.js`):
+Not every value above is free to take. The framework validates the type and range of every option:
 
 - When validation fails, **only a delayed yellow warning is printed and the value is NOT written into `config`** — the actual behavior is "silently keep the default", with no throw and no aborted startup. When a config change appears to have no effect, check the console for this warning first.
 - An unrecognized option name likewise only produces an "unknown option" warning and is then ignored.
@@ -1179,7 +1182,7 @@ Alongside `addService` there are `app.getService(key)` for reading and `app.clea
 
 ## Extending Request Context
 
-To add extension support to the request context object, use `app.httpServ.Context`. This property is the request context's **constructor** (note the **capital `C`** — `http1.js:27` and `http2.js:27` both do `this.Context = Context`; with the lowercase `context` you get `undefined` and `.prototype` throws a TypeError right away).
+To add extension support to the request context object, use `app.httpServ.Context`. This property is the request context's **constructor** (note the **capital `C`**; with the lowercase `context` you get `undefined` and `.prototype` throws a TypeError right away).
 
 HTTP/1.1 and HTTP/2 use two different context constructors and must be extended separately, or extended conditionally on the current protocol.
 
@@ -1220,7 +1223,7 @@ The Node.js cluster module recommends `isPrimary` in place of `isMaster` (`isMas
 
 `daemon` first two parameters match `run`. Third parameter is a number indicating how many child processes to use. Defaults to 0, which automatically creates child processes based on CPU core count. It maintains stable child process count, creating new ones if any terminate unexpectedly.
 
-**On the child-process ceiling: if the number passed exceeds 2x the CPU core count, it is NOT clamped to 2x — it is discarded entirely and the default policy takes over** (`topbit.js:1273-1285`). The default policy is: take the CPU core count, and subtract 1 when there are more than 2 cores. Passing `0` also uses the default policy.
+**On the child-process ceiling: if the number passed exceeds 2x the CPU core count, it is NOT clamped to 2x — it is discarded entirely and the default policy takes over**. The default policy is: take the CPU core count, and subtract 1 when there are more than 2 cores. Passing `0` also uses the default policy.
 
 Example:
 
@@ -1239,6 +1242,58 @@ app.daemon(1234, 2)
 app.daemon(1234, 'localhost', 3)
 
 ```
+
+### Random port (port = 0)
+
+Passing `0` as `port` (or `{port: 0}`) lets the operating system pick a free port. This is useful for tests, multi-instance deployments, or letting the service choose an available port itself.
+
+```javascript
+
+// Let the system assign a port
+app.run(0, '127.0.0.1')
+
+// The object form works as well
+app.run({port: 0, host: '127.0.0.1'})
+
+// daemon mode supports it too
+app.daemon(0, '127.0.0.1', 2)
+
+```
+
+**Reading the real port:** until listening completes the port is still `0`. Use `app.rundata.port` or `app.server.address().port` to get the actual value.
+
+```javascript
+
+app.run(0, '127.0.0.1')
+
+app.server.once('listening', () => {
+  console.log('actual port:', app.server.address().port)
+})
+
+```
+
+**Under daemon mode**, the actual port is reported by the worker processes over IPC, and the master fills in `app.rundata.port` once the first worker finishes listening. All workers share the same listening port, so the reported value is unique.
+
+**It also works in HTTP/2 + HTTP/1.1 compatible mode** (`http2: true` with `allowHTTP1: true`).
+
+### Accessing the underlying server instance
+
+`app.server` points at the Node.js server instance created internally by the framework (`http.Server`, `https.Server` or `http2.Http2SecureServer`, depending on configuration). Use it when you need the lower-level capabilities directly:
+
+```javascript
+
+// Get the listening address
+app.server.address()
+
+// Stop the service
+app.server.close()
+
+// Listen to low-level events
+app.server.on('connection', sock => {})
+
+```
+
+Note that `run()` and `daemon()` return the application instance itself to allow chaining, so the underlying server is always obtained through `app.server`.
 
 ## Logging
 
@@ -1522,7 +1577,7 @@ https_server.listen(2026)
 
 ## Request Limiting
 
-The framework's rate limiting works by counting and filtering on IP addresses, to keep a single IP from sending requests densely. With HTTP/2 it must be paired with the `StreamLimit` extension — the source file is `http2limit.js`, but the key registered in `Topbit.extensions` is **`StreamLimit`** (the two names differ).
+The framework's rate limiting works by counting and filtering on IP addresses, to keep a single IP from sending requests densely. With HTTP/2 it must be paired with the `StreamLimit` extension.
 
 ```javascript
 'use strict';
@@ -1582,7 +1637,20 @@ app.daemon(1234, '0.0.0.0', 3)
 
 - It is fast, and we focus on optimization. If comparing, add multiple middleware and hundreds of routes to test.
 
-- Provides a `sched` function to quickly set the cluster scheduling policy, supporting the arguments `'rr'` or `'none'` — it just sets `cluster.schedulingPolicy`. **Passing any other value (including none) does not return `this` but the current `schedulingPolicy`**, so it cannot be chained onto unconditionally.
+- Provides two functions for the cluster scheduling policy — they simply read and write `cluster.schedulingPolicy`:
+
+  - `sched(sch = 'rr')` **sets** the policy. The argument is `'rr'` (round-robin, `SCHED_RR`) or `'none'` (handled by the OS, `SCHED_NONE`). When no argument is given it defaults to `'rr'`; an empty string, `null` or other falsy values are treated as `'none'`; any other unknown value leaves the policy unchanged. It always returns `this`, so it can be chained.
+
+  - `getSched()` **reads** the current policy, returning `cluster.SCHED_RR` (value `2`) or `cluster.SCHED_NONE` (value `1`).
+
+  ```javascript
+  app.sched('none').autoWorker(8).daemon(1234, 4)
+
+  // Read the current policy
+  console.log(app.getSched() === cluster.SCHED_RR ? 'round-robin' : 'OS-scheduled')
+  ```
+
+  > Note: calling `sched()` with no argument **sets** the policy to `'rr'`; it does not read it. Use `getSched()` for reading.
 
 The framework automatically detects memory size and sets limits on initialization. You can change limits via properties in `secure` after init, but this requires using `daemon` (master managing workers).
 
@@ -1689,13 +1757,13 @@ app.run(1235)
 | **Timing** | Measures the duration of each route per request method; can be written to a file. |
 | **MixLogger** | Aggregates or takes over the framework log; under cluster it collects the logs of all workers. |
 | **SetFinal** | Custom final response handler, settable per protocol. |
-| **StreamLimit** | Rate limiting for dense streams on a single HTTP/2 connection (the source file is `http2limit.js`). |
+| **StreamLimit** | Rate limiting for dense streams on a single HTTP/2 connection. |
 | **ProxyNoAgent** | HTTP/1.1 reverse proxy without an Agent; options basically match `Proxy`. |
 | **Http2Pool** | HTTP/2 upstream connection pool, used internally by `Http2Proxy` — **not a middleware, do not register it directly**. |
 
-> The keys in this table come from `Topbit.extensions` and take **the exported item's own `.name`, unrelated to the file name** — e.g. `http2limit.js` is exported as `StreamLimit`. Files starting with `_` or `!` are skipped (`src/_loadExtends.js:17-20`).
+> The keys in this table come from `Topbit.extensions` and take **the exported item's own `.name`, unrelated to the file name** — e.g. `http2limit.js` is exported as `StreamLimit`. Files starting with `_` or `!` are skipped.
 
-**Registration contract for class-style extensions** (required reading when writing your own): when `app.use/pre/add` receives an instance, only two shapes are accepted, otherwise it throws `callback and middleware function must use async` right away (`src/midcore.js:80-96`):
+**Registration contract for class-style extensions** (required reading when writing your own): when `app.use/pre/add` receives an instance, only two shapes are accepted, otherwise it throws `callback and middleware function must use async` right away:
 
 1. The instance has a `mid()` method — the framework calls it and uses its **return value** as the middleware (the returned function must be async);
 2. The instance has a `middleware` method — it must be declared `async` (constructor name `AsyncFunction`), and the framework binds it to the instance automatically.
@@ -1975,7 +2043,7 @@ s.handle = async (ctx) => {
 }
 ```
 
-> `handle` can only be assigned with `s.handle = ...`, **it cannot be passed through the constructor** — the `case 'handle'` branch in `src/extends/sse.js:114` reads `this[k] = optionsp[k]` (`optionsp` is undefined), so passing `handle`/`handleClose`/`handleError` at construction throws a ReferenceError.
+> `handle` can only be assigned with `s.handle = ...`, **it cannot be passed through the constructor** — passing `handle`/`handleClose`/`handleError` at construction throws a ReferenceError.
 > For the same reason `handleClose` and `handleError` must also be set by assignment. SSE defaults: `timeout 15000`, `retry 0`, `timeSlice 1000`, `mode 'timer'`.
 
 ---
@@ -2615,7 +2683,7 @@ let pmbody = new ParamCheck({
 app.use(pmbody, {method: ['POST', 'PUT'], name: 'login'})
 ```
 
-> The body check only takes effect when `c.body !== c.rawBody && typeof c.body === 'object'` (`src/extends/paramcheck.js:238`). That is, only requests successfully parsed into an object by the bodyparser are checked; a parse failure or a non-object body is skipped outright.
+> The body check only takes effect when `c.body !== c.rawBody && typeof c.body === 'object'`. That is, only requests successfully parsed into an object by the bodyparser are checked; a parse failure or a non-object body is skipped outright.
 
 > ParamCheck's option switch falls through to `default: this[k] = options[k]` for unknown keys (`:52-54`) — **a misspelled option name produces no warning, it silently becomes an instance property**. The usable options are `key`, `rule`, `errorMessage` (default `"提交数据不符合要求"`), `denyMessage` (default `'存在禁止提交的数据'`), `deny`, `deleteDeny`; `key` may only be `query`, `param` or `body`.
 
@@ -2652,7 +2720,7 @@ let r = j.verify(token)
 app.pre(j.mid())
 ```
 
-> `mid()` reads the **raw value** of `c.headers.authorization` and does not strip the `Bearer ` prefix (`src/extends/jwt.js:197`; only when that header is absent does it fall back to `c.query.token`). If clients send `Authorization: Bearer xxx` as is customary, sanitize the prefix yourself before the middleware runs, or verification fails every time.
+> `mid()` reads the **raw value** of `c.headers.authorization` and does not strip the `Bearer ` prefix (only when that header is absent does it fall back to `c.query.token`). If clients send `Authorization: Bearer xxx` as is customary, sanitize the prefix yourself before the middleware runs, or verification fails every time.
 
 ---
 
@@ -2708,7 +2776,7 @@ app.run(1234)
 // ctx.clearSession()  - Clear all Sessions
 ```
 
-> Session depends on the Cookie extension: internally it reads and writes `ctx.box.cookie` (`session.js:89`), so `use(new Cookie())` must come before `use(sess)`.
+> Session depends on the Cookie extension: internally it reads and writes `ctx.box.cookie`, so `use(new Cookie())` must come before `use(sess)`.
 > `init()` mounts `setSession/getSession/deleteSession/clearSession` onto **the current protocol's** `app.httpServ.Context.prototype`; HTTP/1.1 and HTTP/2 are two different constructors, so when you only run one protocol the actual one is enough.
 
 ---
@@ -2856,7 +2924,7 @@ If the description info for an argument is not an object, it converts to boolean
 
 > **Enum / array style options are not supported.** There is no value whitelist such as `limit`; writing one has no effect (it is silently ignored). For a whitelist use a `callback` that falls back; for a list pass one comma-separated string and split it in the `callback`.
 >
-> Two more silent behaviors: when the same flag is passed twice, **the later value overwrites the earlier one** (there is no array accumulation); and `--flag=false` on a bool type **still parses as true** (the source explicitly says `--bool=false` is not supported yet, `src/lib/npargv.js:231`) — the only way to turn a boolean item off is not to pass it.
+> Two more silent behaviors: when the same flag is passed twice, **the later value overwrites the earlier one** (there is no array accumulation); and `--flag=false` on a bool type **still parses as true** (the source explicitly says `--bool=false` is not supported yet) — the only way to turn a boolean item off is not to pass it.
 
 ### autoDefault (Automatic Default Values)
 
@@ -2928,7 +2996,7 @@ However, the positional index differs from internal indexing:
 - Index starts at 1.
 - Index refers to argument values, excluding the command name.
 - If subcommands are enabled (`options.commands`), position 1 automatically starts after the subcommand.
-- ⚠ Positions are counted by **argv slots**, and **option names and option values occupy slots too**. The check for `$N` also happens before `--key=value` is parsed (`src/lib/npargv.js:198-209`), so with `node x.js --https abc` and a `$1` configured, `$1` receives `--https`, not `abc`. When using positional arguments, put them before the options, or collect them through `list` instead.
+- ⚠ Positions are counted by **argv slots**, and **option names and option values occupy slots too**. The check for `$N` also happens before `--key=value` is parsed, so with `node x.js --https abc` and a `$1` configured, `$1` receives `--https`, not `abc`. When using positional arguments, put them before the options, or collect them through `list` instead.
 
 Note: the subcommand is the first argument parsed, used for script subcommand functionality.
 
@@ -2955,7 +3023,7 @@ let {args} = npargv({
 
 TopbitLoader is the official "automatic loader" extension recommended by the Topbit framework, completely eliminating the tedious manual writing of `app.get()` and `app.use()`.
 
-There are two export names and they are **two coexisting loader implementations** (both exported at `topbit.js:1349-1350`), not a new-vs-old version relationship: `Topbit.Loader` (alias `Topbit.TopbitLoader`, `src/loader/loadernext.js`) is the recommended implementation; `Topbit.ClassicLoader` (`src/loader/loader.js`) is a separate, independent implementation. Their configuration options are not interchangeable — `deep`/`subgroup`/`multi`/`fileAsGroup` only take effect in `ClassicLoader`; passing them to `Loader` is silently ignored.
+There are two export names and they are **two coexisting loader implementations** (both exported), not a new-vs-old version relationship: `Topbit.Loader` (alias `Topbit.TopbitLoader`) is the recommended implementation; `Topbit.ClassicLoader` is a separate, independent implementation. Their configuration options are not interchangeable — `deep`/`subgroup`/`multi`/`fileAsGroup` only take effect in `ClassicLoader`; passing them to `Loader` is silently ignored.
 
 It implements a true **MCM Pattern** (Middleware → Controller → Model), similar to MVC but lighter and more aligned with Topbit's extreme performance philosophy.
 
@@ -2967,7 +3035,7 @@ It implements a true **MCM Pattern** (Middleware → Controller → Model), simi
 
 TopbitToken is a zero-dependency, minimalist, high-security encrypted user credential (Token) system built specifically for the Topbit framework.
 
-It is implemented entirely based on Node.js native `crypto`. Supported algorithms (the `alg/algorithm` whitelist in `src/token/token.js`, case-insensitive):
+It is implemented entirely based on Node.js native `crypto`. Supported algorithms (case-insensitive):
 
 - AES-256-GCM (default, recommended)
 - AES-192-GCM

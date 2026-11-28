@@ -58,7 +58,7 @@ const pxys = [];
   const pxy = new Http2Proxy({ port: PORT.H1, config: makeConfig(seen.H1) });
   pxy.init(app);
   pxys.push(pxy);
-  apps.push(app.run(PORT.H1, '127.0.0.1'));
+  apps.push(app.run(PORT.H1, '127.0.0.1').server);
 }
 
 const hasCert = fs.existsSync(KEY) && fs.existsSync(CERT);
@@ -67,7 +67,7 @@ if (hasCert) {
   const pxy = new Http2Proxy({ port: PORT.H2, config: makeConfig(seen.H2) });
   pxy.init(app);
   pxys.push(pxy);
-  apps.push(app.run(PORT.H2, '127.0.0.1'));
+  apps.push(app.run(PORT.H2, '127.0.0.1').server);
 }
 
 console.error = origError;
