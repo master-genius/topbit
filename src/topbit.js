@@ -1361,7 +1361,7 @@ class Topbit {
         this.monitor.workerSend();
       }
 
-      this.server = this.run(port, host);
+      this.run(port, host);
       return this;
     }
   }
